@@ -6,10 +6,12 @@ from app.database import init_db, get_db, Client
 from app.models import ChatRequest, ChatResponse
 from app.rag_engine import generate_rag_reply
 
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     init_db()
     yield
+
 
 app = FastAPI(title="Real Estate AI Receptionist API", lifespan=lifespan)
 
@@ -21,9 +23,16 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+
+@app.get("/")
+def root():
+    return {"status": "ok", "docs": "/docs"}
+
+
 @app.get("/health")
 def health_check():
     return {"status": "ok"}
+
 
 @app.post("/api/chat", response_model=ChatResponse)
 def chat_endpoint(payload: ChatRequest, db: Session = Depends(get_db)):
