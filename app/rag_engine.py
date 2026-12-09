@@ -57,12 +57,12 @@ Buyer: {user_message}
 Advisor:"""
 
     response = genai_client.models.generate_content(
-        model=settings.chat_model,
-        contents=prompt,
-        config=types.GenerateContentConfig(
-            system_instruction=full_system_instruction,
-            temperature=0.2,
-        ),
-    )
+    model=settings.chat_model,
+    contents=prompt,
+    config=types.GenerateContentConfig(
+        system_instruction=full_system_instruction,
+    ),
+)
+    
 
     return response.text.strip(), sources
