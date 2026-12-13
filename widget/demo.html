@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Real Estate AI Concierge — Demo</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    body { background: #f3f4f6; color: #111827; padding: 40px; }
+    .hero { max-width: 720px; margin: 0 auto; background: #fff; padding: 32px; border-radius: 12px; box-shadow: 0 4px 20px rgba(0,0,0,0.06); }
+    .hero h1 { font-size: 24px; margin-bottom: 8px; }
+    .hero p { color: #4b5563; line-height: 1.5; }
+
+    /* Floating Chat Widget */
+    #re-chat-toggle {
+      position: fixed; bottom: 24px; right: 24px; width: 58px; height: 58px;
+      border-radius: 50%; background: #0f172a; color: #fff; border: none;
+      font-size: 24px; cursor: pointer; box-shadow: 0 8px 24px rgba(15,23,42,0.28);
+      display: flex; align-items: center; justify-content: center; z-index: 9999;
+    }
+    #re-chat-window {
+      position: fixed; bottom: 94px; right: 24px; width: 370px; max-width: calc(100vw - 32px);
+      height: 520px; background: #fff; border-radius: 16px;
+      box-shadow: 0 12px 36px rgba(0,0,0,0.16); display: flex; flex-direction: column;
+      overflow: hidden; z-index: 9999; border: 1px solid #e5e7eb;
+    }
+    #re-chat-window.hidden { display: none; }
+    .chat-header {
+      background: #0f172a; color: #fff; padding: 16px; display: flex;
+      justify-content: space-between; align-items: center;
+    }
+    .chat-header h3 { font-size: 15px; font-weight: 600; }
+    .chat-header span { font-size: 12px; color: #94a3b8; display: block; }
+    .chat-close { background: none; border: none; color: #cbd5e1; font-size: 20px; cursor: pointer; }
+    #chat-messages {
+      flex: 1; padding: 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px;
+      background: #f8fafc;
+    }
+    .msg {
+      max-width: 84%; padding: 10px 14px; border-radius: 12px; font-size: 14px;
+      line-height: 1.45; white-space: pre-wrap; word-wrap: break-word;
+    }
+    .msg.bot { background: #fff; color: #1e293b; border: 1px solid #e2e8f0; align-self: flex-start; border-bottom-left-radius: 4px; }
+    .msg.user { background: #0f172a; color: #fff; align-self: flex-end; border-bottom-right-radius: 4px; }
+    .msg-sources { margin-top: 6px; padding-top: 6px; border-top: 1px solid #e2e8f0; font-size: 11px; color: #64748b; }
+    .chat-input-area {
+      display: flex; padding: 12px; background: #fff; border-top: 1px solid #e5e7eb; gap: 8px;
+    }
+    #chat-input {
+      flex: 1; border: 1px solid #cbd5e1; border-radius: 8px; padding: 10px 12px;
+      font-size: 14px; outline: none;
+    }
+    #chat-input:focus { border-color: #0f172a; }
+    #chat-send {
+      background: #0f172a; color: #fff; border: none; border-radius: 8px;
+      padding: 0 16px; font-size: 14px; font-weight: 600; cursor: pointer;
+    }
+    #chat-send:disabled { opacity: 0.5; cursor: not-allowed; }
+  </style>
+</head>
+<body>
+
+  <div class="hero">
+    <h1>Client Website Preview</h1>
+    <p>This page simulates a real estate agency's live website. Click the chat button in the bottom-right corner to ask about available properties, configurations, pricing, or location details.</p>
+  </div>
+
+  <!-- Floating Toggle Button -->
+  <button id="re-chat-toggle" aria-label="Open Property Assistant">💬</button>
+
+  <!-- Chat Window -->
+  <div id="re-chat-window">
+    <div class="chat-header">
+      <div>
+        <h3>Property Assistant</h3>
+        <span>Online • Instant Project & Price Info</span>
+      </div>
+      <button class="chat-close" id="re-chat-close">&times;</button>
+    </div>
+    <div id="chat-messages">
+      <div class="msg bot">Hi! Ask me anything about our residential plots, apartments, pricing, or possession timelines.</div>
+    </div>
+    <form class="chat-input-area" id="chat-form">
+      <input type="text" id="chat-input" placeholder="Ask about 3 BHK prices, plots..." autocomplete="off" required />
+      <button type="submit" id="chat-send">Send</button>
+    </form>
+  </div>
+
+  <script>
+    // =========================================================
+    // CONFIG: Paste your active re_live_... tenant key below
+    // =========================================================
+    const API_URL = "http://127.0.0.1:8000/api/chat";
+    const CLIENT_API_KEY = "re_live_7ad6831e476c279af075fdeafa4972a7";
+
+    // Generate a unique session ID per browser tab
+    const sessionId = sessionStorage.getItem("re_chat_session") || ("sess_" + Math.random().toString(36).slice(2, 11));
+    sessionStorage.setItem("re_chat_session", sessionId);
+
+    const toggleBtn = document.getElementById("re-chat-toggle");
+    const closeBtn = document.getElementById("re-chat-close");
+    const chatWindow = document.getElementById("re-chat-window");
+    const chatForm = document.getElementById("chat-form");
+    const chatInput = document.getElementById("chat-input");
+    const sendBtn = document.getElementById("chat-send");
+    const messagesBox = document.getElementById("chat-messages");
+
+    toggleBtn.addEventListener("click", () => chatWindow.classList.toggle("hidden"));
+    closeBtn.addEventListener("click", () => chatWindow.classList.add("hidden"));
+
+    function appendMessage(text, sender, sources = []) {
+      const div = document.createElement("div");
+      div.className = `msg ${sender}`;
+      div.textContent = text;
+
+      if (sender === "bot" && Array.isArray(sources) && sources.length > 0) {
+        const srcDiv = document.createElement("div");
+        srcDiv.className = "msg-sources";
+        srcDiv.textContent = "Sources: " + [...new Set(sources)].join(", ");
+        div.appendChild(srcDiv);
+      }
+
+      messagesBox.appendChild(div);
+      messagesBox.scrollTop = messagesBox.scrollHeight;
+      return div;
+    }
+
+    chatForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const message = chatInput.value.trim();
+      if (!message) return;
+
+      appendMessage(message, "user");
+      chatInput.value = "";
+      chatInput.disabled = true;
+      sendBtn.disabled = true;
+
+      const typingEl = appendMessage("Searching listings...", "bot");
+
+      try {
+        const res = await fetch(API_URL, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            api_key: CLIENT_API_KEY,
+            message: message,
+            session_id: sessionId
+          })
+        });
+
+        if (!res.ok) {
+          const errText = await res.text();
+          throw new Error(`HTTP ${res.status}: ${errText}`);
+        }
+
+        const data = await res.json();
+        typingEl.remove();
+        appendMessage(data.reply || "No reply returned.", "bot", data.sources || []);
+      } catch (err) {
+        typingEl.textContent = "Connection error: " + err.message;
+      } finally {
+        chatInput.disabled = false;
+        sendBtn.disabled = false;
+        chatInput.focus();
+      }
+    });
+  </script>
+</body>
+</html>
