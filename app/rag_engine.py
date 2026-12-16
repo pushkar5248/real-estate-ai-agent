@@ -5,8 +5,35 @@ from google.genai import types
 from app.config import settings
 from app.database import Client, DocumentChunk, ChatMessage, Lead
 from app.ingestion import get_embedding
+import json
+import urllib.request
 
 genai_client = genai.Client(api_key=settings.gemini_api_key)
+
+def send_telegram_alert(client_name: str, name: str, phone: str, project: str, visit_pref: str) -> None:
+    if not settings.telegram_bot_token or not settings.telegram_chat_id:
+        return
+
+    text = (
+        f"🚨 *New Real Estate Lead*\n"
+        f"*Agency:* {client_name}\n"
+        f"*Name:* {name}\n"
+        f"*Phone:* {phone}\n"
+        f"*Project:* {project or 'General Inquiry'}\n"
+        f"*Visit / Note:* {visit_pref or 'Callback requested'}"
+    )
+    url = f"https://api.telegram.org/bot{settings.telegram_bot_token}/sendMessage"
+    payload = json.dumps({
+        "chat_id": settings.telegram_chat_id,
+        "text": text,
+        "parse_mode": "Markdown",
+    }).encode("utf-8")
+
+    try:
+        req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"})
+        urllib.request.urlopen(req, timeout=5)
+    except Exception as exc:
+        print(f"[TELEGRAM ALERT FAILED] {exc}")
 
 DEFAULT_RE_GUARDRAILS = """
 STRICT OPERATING RULES:
@@ -94,6 +121,14 @@ def generate_rag_reply(
         )
         db.add(new_lead)
         db.commit()
+        
+        send_telegram_alert(
+            client_name=client.name,
+            name=name.strip(),
+            phone=phone.strip(),
+            project=interested_project.strip(),
+            visit_pref=visit_preference.strip(),
+        )
         print(f"[NEW LEAD CAPTURED] Client={client.name} | Name={name} | Phone={phone} | Project={interested_project}")
         return "Lead successfully saved in CRM."
 
