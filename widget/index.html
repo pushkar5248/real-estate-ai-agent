@@ -72,7 +72,7 @@
   <div id="re-chat-window">
     <div class="chat-header">
       <div>
-        <h3>Property Assistant</h3>
+        <h3 id="chat-client-name">Property Assistant</h3>
         <span>Online • Instant Project & Price Info</span>
       </div>
       <button class="chat-close" id="re-chat-close">&times;</button>
@@ -88,10 +88,15 @@
 
   <script>
     // =========================================================
-    // CONFIG: Live Render backend & Neon tenant key
+    // CONFIG: Dynamic URL params with 99 Acres as fallback
     // =========================================================
+    const params = new URLSearchParams(window.location.search);
     const API_URL = "https://real-estate-ai-agent-wi7u.onrender.com/api/chat";
-    const CLIENT_API_KEY = "re_live_122c94a4d8601abff8d6fffd5c94a1e3";
+    const CLIENT_API_KEY = params.get("key") || "re_live_122c94a4d8601abff8d6fffd5c94a1e3";
+    const CLIENT_NAME = params.get("name") || "Property Assistant";
+
+    document.getElementById("chat-client-name").textContent = CLIENT_NAME;
+    document.title = `${CLIENT_NAME} — AI Concierge Demo`;
 
     // Generate a unique session ID per browser tab
     const sessionId = sessionStorage.getItem("re_chat_session") || ("sess_" + Math.random().toString(36).slice(2, 11));
