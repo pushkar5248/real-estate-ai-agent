@@ -165,3 +165,21 @@ RECENT CONVERSATION:
 {recent_history}
 Buyer: {user_message}
 Advisor:"""
+
+    response = genai_client.models.generate_content(
+        model=settings.chat_model,
+        contents=prompt,
+        config=types.GenerateContentConfig(
+            system_instruction=full_system_instruction,
+            tools=[save_lead],
+        ),
+    )
+
+    bot_reply = response.text.strip()
+
+    # 4. Save both turns to Postgres chat_messages for persistent session memory
+    db.add(ChatMessage(client_id=client.id, session_id=session_id, role="user", content=user_message))
+    db.add(ChatMessage(client_id=client.id, session_id=session_id, role="assistant", content=bot_reply))
+    db.commit()
+
+    return bot_reply, sources
