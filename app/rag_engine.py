@@ -1,3 +1,6 @@
+import json
+import re
+import urllib.request
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 from google import genai
@@ -5,10 +8,9 @@ from google.genai import types
 from app.config import settings
 from app.database import Client, DocumentChunk, ChatMessage, Lead
 from app.ingestion import get_embedding
-import json
-import urllib.request
 
 genai_client = genai.Client(api_key=settings.gemini_api_key)
+
 
 def send_telegram_alert(client_name: str, name: str, phone: str, project: str, visit_pref: str) -> None:
     if not settings.telegram_bot_token or not settings.telegram_chat_id:
@@ -35,14 +37,16 @@ def send_telegram_alert(client_name: str, name: str, phone: str, project: str, v
     except Exception as exc:
         print(f"[TELEGRAM ALERT FAILED] {exc}")
 
+
 DEFAULT_RE_GUARDRAILS = """
 STRICT OPERATING RULES:
 1. Answer ONLY using the provided PROJECT CONTEXT below. Never invent prices, RERA numbers, possession dates, floor plans, or amenities.
 2. Understand and reply naturally in the user's language (English, Hindi, or Hinglish).
 3. If the answer is not in the PROJECT CONTEXT, politely state you don't have that exact detail on hand and offer to connect them with a senior property advisor—ask for their Name and Phone/WhatsApp number to arrange a callback or site visit.
-4. LEAD CAPTURE RULE: Whenever the buyer provides BOTH their Name and Phone/WhatsApp number (or asks to book a site visit/callback and shares those details), IMMEDIATELY call the `save_lead` tool with their details before confirming that a senior advisor will reach out shortly.
+4. LEAD CAPTURE RULE: Do NOT call `save_lead` if the buyer only gives their name (or only asks a question). Only call `save_lead` AFTER the buyer provides BOTH their Name AND a valid 10-digit Phone/WhatsApp number. If they give only their name, politely ask for their phone/WhatsApp number and property preference first. Never claim the team has been notified unless `save_lead` returns success.
 5. Keep answers concise, crisp, and sales-oriented (2-4 short sentences or bullet points). Always end with a helpful next step.
 """
+
 
 def generate_rag_reply(
     db: Session,
@@ -103,33 +107,53 @@ def generate_rag_reply(
         interested_project: str = "",
         visit_preference: str = "",
     ) -> str:
-        """Save a qualified real estate buyer lead into the database when they provide their name and phone number.
+        """Save a qualified real estate buyer lead into the database when they provide BOTH their name and a valid 10-digit phone number.
 
         Args:
             name: Full name of the prospective buyer.
-            phone: Phone or WhatsApp number of the prospective buyer.
+            phone: Valid 10-digit phone or WhatsApp number of the prospective buyer.
             interested_project: Name of the property, project, or configuration (e.g., 3 BHK) they inquired about.
             visit_preference: Preferred site visit date/time or callback request if mentioned.
         """
+        clean_name = (name or "").strip()
+        clean_phone = (phone or "").strip()
+        digits = re.sub(r"\D", "", clean_phone)
+
+        # Hard gate: require name + at least 10 digits in phone
+        if not clean_name or len(digits) < 10:
+            return "Lead NOT saved: valid name and at least a 10-digit phone number are required. Politely ask the buyer for their phone number."
+
+        # Duplicate check: skip if this session already saved a lead with this phone
+        existing_lead = db.execute(
+            select(Lead).where(
+                Lead.client_id == client.id,
+                Lead.session_id == session_id,
+                Lead.phone == clean_phone,
+            )
+        ).scalar_one_or_none()
+
+        if existing_lead:
+            return "Lead already saved for this session. Confirm that a senior advisor will reach out shortly."
+
         new_lead = Lead(
             client_id=client.id,
             session_id=session_id,
-            name=name.strip(),
-            phone=phone.strip(),
-            interested_project=interested_project.strip() or None,
-            visit_preference=visit_preference.strip() or None,
+            name=clean_name,
+            phone=clean_phone,
+            interested_project=(interested_project or "").strip() or None,
+            visit_preference=(visit_preference or "").strip() or None,
         )
         db.add(new_lead)
         db.commit()
-        
+
         send_telegram_alert(
             client_name=client.name,
-            name=name.strip(),
-            phone=phone.strip(),
-            project=interested_project.strip(),
-            visit_pref=visit_preference.strip(),
+            name=clean_name,
+            phone=clean_phone,
+            project=(interested_project or "").strip(),
+            visit_pref=(visit_preference or "").strip(),
         )
-        print(f"[NEW LEAD CAPTURED] Client={client.name} | Name={name} | Phone={phone} | Project={interested_project}")
+        print(f"[NEW LEAD CAPTURED] Client={client.name} | Name={clean_name} | Phone={clean_phone} | Project={interested_project}")
         return "Lead successfully saved in CRM."
 
     full_system_instruction = f"{client.system_prompt}\n\n{DEFAULT_RE_GUARDRAILS}"
@@ -141,21 +165,3 @@ RECENT CONVERSATION:
 {recent_history}
 Buyer: {user_message}
 Advisor:"""
-
-    response = genai_client.models.generate_content(
-        model=settings.chat_model,
-        contents=prompt,
-        config=types.GenerateContentConfig(
-            system_instruction=full_system_instruction,
-            tools=[save_lead],
-        ),
-    )
-
-    bot_reply = response.text.strip()
-
-    # 4. Save both turns to Postgres chat_messages for persistent session memory
-    db.add(ChatMessage(client_id=client.id, session_id=session_id, role="user", content=user_message))
-    db.add(ChatMessage(client_id=client.id, session_id=session_id, role="assistant", content=bot_reply))
-    db.commit()
-
-    return bot_reply, sources
