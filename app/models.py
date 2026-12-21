@@ -7,6 +7,10 @@ class ChatRequest(BaseModel):
         default_factory=list,
         description="Previous turns [{'role': 'user'|'assistant', 'content': '...'}]",
     )
+    session_id: str | None = Field(
+        default=None,
+        description="Unique browser tab session ID for conversation isolation",
+    )
 
 class ChatResponse(BaseModel):
     reply: str
